@@ -21,7 +21,7 @@ st.set_page_config(
     page_title="Aegis | Intelligent Defense",
     page_icon="🛡️",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
 # Connect to Supabase (PostgreSQL)
@@ -84,8 +84,8 @@ st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap');
 
+/* Hide only the top header and footer */
 #MainMenu, footer, header { visibility: hidden; }
-[data-testid="collapsedControl"] { display: none; }
 
 .stApp {
     background-color: #05050A;
@@ -95,6 +95,20 @@ st.markdown("""
 }
 .block-container { padding-top: 2rem !important; max-width: 1100px !important; }
 
+/* Sidebar */
+[data-testid="stSidebar"] {
+    background-color: #0A0A14 !important;
+    border-right: 1px solid rgba(255,255,255,0.05);
+}
+.stat-card {
+    background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px; padding: 1rem; text-align: center; margin-bottom: 0.5rem;
+}
+.stat-value { font-size: 1.8rem; font-weight: 800; color: #FFFFFF; margin: 0; }
+.stat-value.spam { color: #F43F5E; }
+.stat-label { font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: #64748B; margin: 0; }
+
+/* Inputs */
 [data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input {
     background: rgba(255, 255, 255, 0.03) !important;
     color: #FFFFFF !important;
@@ -110,6 +124,7 @@ st.markdown("""
     box-shadow: 0 0 20px rgba(0, 223, 255, 0.2) !important;
 }
 
+/* Buttons */
 div.stButton > button {
     background: rgba(255, 255, 255, 0.05) !important;
     color: #FFFFFF !important;
@@ -135,10 +150,12 @@ div.stButton > button[kind="primary"]:hover {
     transform: translateY(-3px);
 }
 
+/* Tabs */
 .stTabs [data-baseweb="tab-list"] { gap: 1rem; background: transparent; border-bottom: 1px solid rgba(255,255,255,0.05); }
 .stTabs [data-baseweb="tab"] { color: #64748B; font-size: 1rem; font-weight: 600; padding: 1rem; border: none; transition: all 0.3s; }
 .stTabs [aria-selected="true"] { color: #00DFFF !important; border-bottom: 2px solid #00DFFF !important; }
 
+/* Glass Panel */
 .glass-panel {
     background: rgba(15, 15, 25, 0.5);
     backdrop-filter: blur(20px);
@@ -149,6 +166,7 @@ div.stButton > button[kind="primary"]:hover {
     box-shadow: 0 20px 40px rgba(0,0,0,0.4);
 }
 
+/* Result Cards */
 .result-card {
     padding: 1.5rem; border-radius: 16px; margin-top: 1rem; display: flex; align-items: center; gap: 1.5rem;
     backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); animation: slideUp 0.5s ease;
@@ -157,6 +175,7 @@ div.stButton > button[kind="primary"]:hover {
 .result-card.ham { background: linear-gradient(135deg, rgba(0, 223, 255, 0.15) 0%, rgba(59, 130, 246, 0.05) 100%); border-color: rgba(0, 223, 255, 0.3); }
 @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 
+/* Bars */
 .bar-track { background: rgba(255,255,255,0.05); height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 1rem; }
 .bar-fill.spam { background: #F43F5E; box-shadow: 0 0 10px #F43F5E; }
 .bar-fill.ham { background: #00DFFF; box-shadow: 0 0 10px #00DFFF; }
@@ -164,7 +183,30 @@ div.stButton > button[kind="primary"]:hover {
 """, unsafe_allow_html=True)
 
 # ============================================================
-# 3. THE NEW 3D HERO SECTION
+# 3. SIDEBAR
+# ============================================================
+with st.sidebar:
+    st.markdown("<h3 style='color:#fff;'>🛡️ System Core</h3>", unsafe_allow_html=True)
+    st.markdown('<p style="color:#00DFFF;font-size:0.8rem;font-weight:700;letter-spacing:0.1em;">● CLOUD CONNECTED</p>', unsafe_allow_html=True)
+    
+    total = len(st.session_state.history)
+    spam_ct = sum(1 for h in st.session_state.history if h["label"] == "SPAM")
+    
+    c1, c2 = st.columns(2)
+    with c1: st.markdown(f'<div class="stat-card"><p class="stat-value">{total}</p><p class="stat-label">Scanned</p></div>', unsafe_allow_html=True)
+    with c2: st.markdown(f'<div class="stat-card"><p class="stat-value spam">{spam_ct}</p><p class="stat-label">Threats</p></div>', unsafe_allow_html=True)
+
+    st.write("")
+    st.markdown("**Database Architecture**")
+    st.caption(f"Engine: Supabase PostgreSQL")
+    st.caption(f"Corpus: {total_db_messages:,} records")
+    st.write("")
+    if st.button("🗑️ Clear Session Logs", use_container_width=True):
+        st.session_state.history = []
+        st.rerun()
+
+# ============================================================
+# 4. THE NEW 3D HERO SECTION
 # ============================================================
 hero_html = r"""
 <!DOCTYPE html>
@@ -322,7 +364,7 @@ resizeObserver.observe(container);
 components.html(hero_html, height=480, scrolling=False)
 
 # ============================================================
-# 4. MAIN UI (Tabs & Logic)
+# 5. MAIN UI (Tabs & Logic)
 # ============================================================
 st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
 
@@ -356,19 +398,13 @@ with tab_detect:
         else:
             st.markdown(f'<div class="result-card ham"><div style="font-size:3rem;">🛡️</div><div><p style="font-size:1.8rem;font-weight:900;color:#00DFFF;margin:0;">Secure (Not Spam)</p><p style="margin:0;color:#CBD5E1;">No malicious patterns detected in this message.</p></div></div>', unsafe_allow_html=True)
 
-        st.markdown(f"""
-        <div style="margin-top:1.5rem; padding:1.5rem; background:rgba(0,0,0,0.2); border-radius:20px; border:1px solid rgba(255,255,255,0.05);">
-            <div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem;">
-                <span>Spam Probability</span><span style="color:#F43F5E;">{spam_prob*100:.1f}%</span>
-            </div>
-            <div class="bar-track"><div class="bar-fill spam" style="width:{spam_prob*100:.1f}%; height:100%;"></div></div>
-            
-            <div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem; margin-top:1rem;">
-                <span>Safe Probability</span><span style="color:#00DFFF;">{ham_prob*100:.1f}%</span>
-            </div>
-            <div class="bar-track"><div class="bar-fill ham" style="width:{ham_prob*100:.1f}%; height:100%;"></div></div>
-        </div>
-        """, unsafe_allow_html=True)
+        # Fixed HTML string without blank lines
+        st.markdown(f"""<div style="margin-top:1.5rem; padding:1.5rem; background:rgba(0,0,0,0.2); border-radius:20px; border:1px solid rgba(255,255,255,0.05);">
+<div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem;"><span>Spam Probability</span><span style="color:#F43F5E;">{spam_prob*100:.1f}%</span></div>
+<div class="bar-track"><div class="bar-fill spam" style="width:{spam_prob*100:.1f}%; height:100%;"></div></div>
+<div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem; margin-top:1rem;"><span>Safe Probability</span><span style="color:#00DFFF;">{ham_prob*100:.1f}%</span></div>
+<div class="bar-track"><div class="bar-fill ham" style="width:{ham_prob*100:.1f}%; height:100%;"></div></div>
+</div>""", unsafe_allow_html=True)
 
 with tab_email:
     st.markdown("<p style='color:rgba(255,255,255,0.6);'>Connect your Gmail or Outlook inbox to classify live emails securely.</p>", unsafe_allow_html=True)
