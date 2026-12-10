@@ -1,363 +1,457 @@
 import streamlit as st
+import streamlit.components.v1 as components
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import make_pipeline
+import pandas as pd
+import urllib.request
+import io
+import zipfile
+import time
+import imaplib
+import email
+from email.header import decode_header
+from sqlalchemy import text, create_engine
+from sqlalchemy.pool import NullPool
 
+# ============================================================
+# 1. PAGE CONFIG & DATABASE SETUP
+# ============================================================
 st.set_page_config(
-    page_title="SMS Spam Detector",
+    page_title="Aegis | Intelligent Defense",
     page_icon="🛡️",
-    layout="centered",
-    initial_sidebar_state="expanded",
+    layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-# ============================================================
-# Training data
-# ============================================================
-messages = [
-    "Congratulations you have won a free prize",
-    "Claim your cash reward now",
-    "Win a free gift card today",
-    "Urgent claim your prize by clicking this link",
-    "You are selected to receive a free vacation",
-    "Free entry in a weekly cash prize draw",
-    "Get a special offer now call to claim",
-    "You have won money claim your reward",
-    "Can we meet after class today",
-    "Please bring your notebook to school",
-    "I will call you when I get home",
-    "Are you coming to the school event",
-    "Your appointment is tomorrow at ten",
-    "Please send me the homework notes",
-    "Thanks for helping me with the project",
-    "The meeting starts at three this afternoon",
-]
+# Connect to Supabase (PostgreSQL)
+db_url = st.secrets["connections"]["postgresql"]["url"]
+engine = create_engine(db_url, poolclass=NullPool)
 
-labels = [
-    "SPAM", "SPAM", "SPAM", "SPAM",
-    "SPAM", "SPAM", "SPAM", "SPAM",
-    "NOT SPAM", "NOT SPAM", "NOT SPAM", "NOT SPAM",
-    "NOT SPAM", "NOT SPAM", "NOT SPAM", "NOT SPAM",
-]
+def setup_database():
+    with engine.connect() as connection:
+        connection.execute(text("""
+            CREATE TABLE IF NOT EXISTS messages (
+                id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+                label TEXT NOT NULL,
+                message TEXT NOT NULL
+            );
+        """))
+        connection.commit()
+        result = connection.execute(text("SELECT COUNT(*) FROM messages")).scalar()
+        if result == 0:
+            try:
+                url = "https://archive.ics.uci.edu/ml/machine-learning-databases/00228/smsspamcollection.zip"
+                response = urllib.request.urlopen(url)
+                with zipfile.ZipFile(io.BytesIO(response.read())) as z:
+                    with z.open("SMSSpamCollection") as f:
+                        df = pd.read_csv(f, sep='\t', names=['label', 'message'])
+                        df['label'] = df['label'].map({'ham': 'NOT SPAM', 'spam': 'SPAM'})
+                        df.to_sql('messages', engine, if_exists='append', index=False)
+            except Exception:
+                pass
 
-# ============================================================
-# Train model (cached so it trains only once)
-# ============================================================
+setup_database()
+
 @st.cache_resource
 def get_model():
+    df = pd.read_sql("SELECT label, message FROM messages", engine)
     m = make_pipeline(TfidfVectorizer(), MultinomialNB())
-    m.fit(messages, labels)
-    return m
+    m.fit(df['message'], df['label'])
+    return m, len(df)
 
-model = get_model()
+model, total_db_messages = get_model()
 vectorizer = model.named_steps["tfidfvectorizer"]
 classifier = model.named_steps["multinomialnb"]
 feature_names = vectorizer.get_feature_names_out()
-classes = list(classifier.classes_)  # ["NOT SPAM", "SPAM"]
+classes = list(classifier.classes_)
+
+if "history" not in st.session_state: st.session_state.history = []
+if "sms_input" not in st.session_state: st.session_state.sms_input = ""
+
+def get_random_message(label):
+    with engine.connect() as connection:
+        result = connection.execute(
+            text("SELECT message FROM messages WHERE label = :label ORDER BY RANDOM() LIMIT 1"),
+            {"label": label}
+        ).scalar()
+    return result if result else "No message found."
 
 # ============================================================
-# Session state
-# ============================================================
-if "history" not in st.session_state:
-    st.session_state.history = []
-if "sms_input" not in st.session_state:
-    st.session_state.sms_input = ""
-
-# ============================================================
-# Helper: which words influenced the prediction
-# ============================================================
-def get_top_contributing_words(text, n=6):
-    vec = vectorizer.transform([text])
-    if vec.nnz == 0:
-        return []
-    spam_i = classes.index("SPAM")
-    ham_i = classes.index("NOT SPAM")
-    log_diff = classifier.feature_log_prob_[spam_i] - classifier.feature_log_prob_[ham_i]
-    scores = []
-    for i in vec.nonzero()[1]:
-        scores.append((feature_names[i], float(vec[0, i]) * float(log_diff[i])))
-    scores.sort(key=lambda x: abs(x[1]), reverse=True)
-    return scores[:n]
-
-# ============================================================
-# Styles
+# 2. GLOBAL CSS (Premium Dark Theme)
 # ============================================================
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap');
+
+#MainMenu, footer, header { visibility: hidden; }
+[data-testid="collapsedControl"] { display: none; }
 
 .stApp {
-    background:
-        radial-gradient(circle at 15% 20%, #e6f0ff 0%, transparent 45%),
-        radial-gradient(circle at 85% 80%, #e6fff5 0%, transparent 45%),
-        linear-gradient(135deg, #f5f8ff 0%, #ffffff 100%);
+    background-color: #05050A;
+    background-image: radial-gradient(circle at 50% 0%, #1a103c 0%, #05050A 60%);
+    font-family: 'Inter', sans-serif;
+    color: #E2E8F0;
 }
-.block-container { max-width: 880px; padding-top: 2rem; padding-bottom: 3rem; }
+.block-container { padding-top: 2rem !important; max-width: 1100px !important; }
 
-.hero {
-    background: linear-gradient(120deg, #0f1f3d 0%, #1f4d9a 55%, #2b7ad1 100%);
-    padding: 2.2rem 2rem;
-    border-radius: 24px;
-    color: white;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 18px 40px rgba(20, 40, 80, 0.25);
-    position: relative;
-    overflow: hidden;
+[data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input {
+    background: rgba(255, 255, 255, 0.03) !important;
+    color: #FFFFFF !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border-radius: 12px !important;
+    font-family: 'Inter', sans-serif !important;
+    font-size: 1rem !important;
+    padding: 1rem !important;
+    transition: all 0.3s ease !important;
 }
-.hero::after {
-    content: "";
-    position: absolute;
-    top: -60px; right: -60px;
-    width: 220px; height: 220px;
-    background: radial-gradient(circle, rgba(255,255,255,0.18) 0%, transparent 70%);
-    border-radius: 50%;
+[data-testid="stTextArea"] textarea:focus, [data-testid="stTextInput"] input:focus {
+    border-color: #00DFFF !important;
+    box-shadow: 0 0 20px rgba(0, 223, 255, 0.2) !important;
 }
-.hero h1 { color: white; margin: 0 0 0.35rem 0; font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; }
-.hero p  { color: #d5e6ff; font-size: 1.02rem; margin: 0; }
 
-.panel {
-    background: rgba(255, 255, 255, 0.85);
-    backdrop-filter: blur(8px);
-    padding: 1.5rem 1.5rem 1.2rem;
-    border: 1px solid #e3eaf5;
+div.stButton > button {
+    background: rgba(255, 255, 255, 0.05) !important;
+    color: #FFFFFF !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    padding: 0.7rem 1.5rem !important;
+    transition: all 0.3s ease !important;
+}
+div.stButton > button:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    border-color: rgba(255, 255, 255, 0.3) !important;
+    transform: translateY(-2px);
+}
+div.stButton > button[kind="primary"] {
+    background: linear-gradient(135deg, #00DFFF 0%, #7C3AED 100%) !important;
+    border: none !important;
+    box-shadow: 0 10px 25px rgba(0, 223, 255, 0.3) !important;
+    font-weight: 700 !important;
+}
+div.stButton > button[kind="primary"]:hover {
+    box-shadow: 0 15px 35px rgba(0, 223, 255, 0.5) !important;
+    transform: translateY(-3px);
+}
+
+.stTabs [data-baseweb="tab-list"] { gap: 1rem; background: transparent; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.stTabs [data-baseweb="tab"] { color: #64748B; font-size: 1rem; font-weight: 600; padding: 1rem; border: none; transition: all 0.3s; }
+.stTabs [aria-selected="true"] { color: #00DFFF !important; border-bottom: 2px solid #00DFFF !important; }
+
+.glass-panel {
+    background: rgba(15, 15, 25, 0.5);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.05);
     border-radius: 20px;
-    box-shadow: 0 10px 30px rgba(25, 45, 85, 0.08);
-    margin-bottom: 1.25rem;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    padding: 2rem;
+    margin-top: 1rem;
+    box-shadow: 0 20px 40px rgba(0,0,0,0.4);
 }
-.panel:hover { box-shadow: 0 16px 40px rgba(25, 45, 85, 0.12); }
 
 .result-card {
-    border-radius: 18px;
-    padding: 1.4rem 1.5rem;
-    margin: 0.4rem 0 0.5rem;
-    display: flex; align-items: center; gap: 1.1rem;
-    border-left: 6px solid;
-    animation: fadeIn 0.35s ease;
+    padding: 1.5rem; border-radius: 16px; margin-top: 1rem; display: flex; align-items: center; gap: 1.5rem;
+    backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); animation: slideUp 0.5s ease;
 }
-.result-card.spam { background: linear-gradient(90deg, #fff1f2 0%, #ffe4e6 100%); border-left-color: #e11d48; color: #881337; }
-.result-card.ham  { background: linear-gradient(90deg, #effcf5 0%, #dcfce7 100%); border-left-color: #16a34a; color: #14532d; }
-.result-card .icon { font-size: 2.2rem; line-height: 1; }
-.result-card .title { font-size: 1.25rem; font-weight: 800; margin: 0 0 0.15rem 0; }
-.result-card .subtitle { font-size: 0.92rem; margin: 0; opacity: 0.85; }
+.result-card.spam { background: linear-gradient(135deg, rgba(244, 63, 94, 0.15) 0%, rgba(225, 6, 0, 0.05) 100%); border-color: rgba(244, 63, 94, 0.3); }
+.result-card.ham { background: linear-gradient(135deg, rgba(0, 223, 255, 0.15) 0%, rgba(59, 130, 246, 0.05) 100%); border-color: rgba(0, 223, 255, 0.3); }
+@keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 
-.conf-row { display: flex; align-items: center; gap: 0.8rem; margin: 0.35rem 0; font-size: 0.92rem; }
-.conf-label { width: 90px; font-weight: 600; color: #334155; }
-.conf-track { flex: 1; background: #eef2f7; height: 12px; border-radius: 999px; overflow: hidden; }
-.conf-fill { height: 100%; border-radius: 999px; transition: width 0.6s ease; }
-.conf-fill.spam { background: linear-gradient(90deg, #fb7185, #e11d48); }
-.conf-fill.ham  { background: linear-gradient(90deg, #34d399, #16a34a); }
-.conf-value { width: 55px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: #475569; }
-
-.chip { display: inline-block; padding: 0.32rem 0.8rem; border-radius: 999px; font-size: 0.86rem; font-weight: 500; margin: 0.15rem 0.25rem 0.15rem 0; }
-.chip.spam { background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; }
-.chip.ham  { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
-
-div.stButton > button { border-radius: 12px; min-height: 2.7rem; font-weight: 600; border: 1px solid #d7e0ec; transition: all 0.18s ease; }
-div.stButton > button:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(25, 45, 85, 0.12); }
-
-.stat-card { background: white; border: 1px solid #e3eaf5; border-radius: 16px; padding: 1rem 1.1rem; text-align: center; box-shadow: 0 6px 16px rgba(25, 45, 85, 0.06); }
-.stat-value { font-size: 1.6rem; font-weight: 800; color: #1f4d9a; margin: 0; }
-.stat-label { font-size: 0.82rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; margin: 0.2rem 0 0; }
-
-.hist-item { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.6rem 0.85rem; border-radius: 12px; background: #f8fafc; border: 1px solid #e5eaf3; margin-bottom: 0.5rem; font-size: 0.9rem; }
-.hist-item .txt { flex: 1; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }
-.badge.spam { background: #ffe4e6; color: #be123c; }
-.badge.ham  { background: #dcfce7; color: #15803d; }
-
-@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.bar-track { background: rgba(255,255,255,0.05); height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 1rem; }
+.bar-fill.spam { background: #F43F5E; box-shadow: 0 0 10px #F43F5E; }
+.bar-fill.ham { background: #00DFFF; box-shadow: 0 0 10px #00DFFF; }
 </style>
 """, unsafe_allow_html=True)
 
 # ============================================================
-# Sidebar
+# 3. THE NEW 3D HERO SECTION
 # ============================================================
-with st.sidebar:
-    st.markdown("### 🛡️ SMS Spam Detector")
-    st.caption("Mini Project · Classroom Prototype")
-    st.markdown("---")
-
-    total = len(st.session_state.history)
-    spam_ct = sum(1 for h in st.session_state.history if h["label"] == "SPAM")
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown(f'<div class="stat-card"><p class="stat-value">{total}</p><p class="stat-label">Checked</p></div>', unsafe_allow_html=True)
-    with c2:
-        st.markdown(f'<div class="stat-card"><p class="stat-value">{spam_ct}</p><p class="stat-label">Spam</p></div>', unsafe_allow_html=True)
-
-    st.write("")
-    st.markdown("**Model**")
-    st.caption("Multinomial Naive Bayes + TF-IDF")
-    st.markdown("**Dataset**")
-    st.caption(f"{len(messages)} labeled example messages")
-    st.markdown("---")
-
-    if st.button("🗑️ Clear history", use_container_width=True):
-        st.session_state.history = []
-        st.rerun()
-
-    st.caption("⚠️ Small training set — predictions can be wrong.")
-
-# ============================================================
-# Hero
-# ============================================================
-st.markdown("""
+hero_html = r"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: transparent; font-family: 'Inter', sans-serif; overflow: hidden; }
+.hero {
+    position: relative; width: 100%; height: 460px; overflow: hidden; border-radius: 24px;
+    background: radial-gradient(ellipse at 75% 48%, rgba(93, 48, 190, 0.20), transparent 38%),
+                radial-gradient(ellipse at 15% 90%, rgba(0, 190, 255, 0.10), transparent 40%),
+                linear-gradient(120deg, #080914 0%, #0b0d1c 55%, #100b24 100%);
+    border: 1px solid rgba(150, 130, 255, 0.17);
+}
+#scene { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.hero-content { position: absolute; z-index: 3; top: 50%; left: 7%; transform: translateY(-50%); width: 52%; pointer-events: none; }
+.eyebrow {
+    display: inline-flex; align-items: center; gap: 9px; padding: 8px 13px; border-radius: 30px;
+    border: 1px solid rgba(0, 225, 255, 0.25); background: rgba(0, 200, 255, 0.07);
+    color: #65eaff; font-size: 10px; font-weight: 700; letter-spacing: 2px; margin-bottom: 23px;
+}
+.status-dot { width: 7px; height: 7px; background: #35f3bd; border-radius: 50%; box-shadow: 0 0 12px #35f3bd; animation: pulse 1.6s infinite; }
+h1 { color: #ffffff; font-size: clamp(35px, 5vw, 59px); font-weight: 900; letter-spacing: -3px; line-height: 1.08; margin-bottom: 18px; }
+.gradient-text { background: linear-gradient(95deg, #a88aff, #52dfff, #a88aff); background-size: 200% auto; color: transparent; background-clip: text; -webkit-background-clip: text; animation: gradient 5s linear infinite; }
+.description { color: #a3a8c1; font-size: 14px; line-height: 1.8; max-width: 420px; margin-bottom: 27px; }
+.hero-tags { display: flex; flex-wrap: wrap; gap: 9px; }
+.tag { color: #c4c8dd; font-size: 10px; padding: 9px 13px; border: 1px solid rgba(165, 165, 255, 0.16); border-radius: 8px; background: rgba(255,255,255,0.035); }
+.tag span { color: #70e8ff; margin-right: 5px; }
+.hero-label { position: absolute; z-index: 3; right: 8%; bottom: 35px; color: rgba(166, 174, 220, 0.65); font-size: 9px; letter-spacing: 3px; pointer-events: none; }
+.corner { position: absolute; width: 24px; height: 24px; border-color: rgba(99, 220, 255, 0.65); border-style: solid; z-index: 4; }
+.top-left { top: 17px; left: 17px; border-width: 1px 0 0 1px; }
+.top-right { top: 17px; right: 17px; border-width: 1px 1px 0 0; }
+.bottom-left { bottom: 17px; left: 17px; border-width: 0 0 1px 1px; }
+.bottom-right { bottom: 17px; right: 17px; border-width: 0 1px 1px 0; }
+@keyframes pulse { 50% { opacity: 0.35; transform: scale(0.7); } }
+@keyframes gradient { to { background-position: 200% center; } }
+@media(max-width: 650px) { .hero { height: 440px; } .hero-content { width: 85%; left: 7%; top: 42%; } h1 { font-size: 39px; } .description { font-size: 12px; } .hero-label { display: none; } }
+</style>
+</head>
+<body>
 <div class="hero">
-    <h1>🛡️ SMS Spam Detector</h1>
-    <p>Paste a text message and get an instant spam prediction with confidence score.</p>
+    <div class="corner top-left"></div>
+    <div class="corner top-right"></div>
+    <div class="corner bottom-left"></div>
+    <div class="corner bottom-right"></div>
+    <canvas id="scene"></canvas>
+    <div class="hero-content">
+        <div class="eyebrow"><span class="status-dot"></span>AI-POWERED SECURITY SYSTEM</div>
+        <h1>Your Messages.<br><span class="gradient-text">Our Intelligence.</span></h1>
+        <p class="description">Detect malicious messages before they reach you. Aegis SMS combines Natural Language Processing and machine learning to identify spam threats with intelligent message analysis.</p>
+        <div class="hero-tags">
+            <div class="tag"><span>✦</span> AI Detection</div>
+            <div class="tag"><span>◈</span> NLP Analysis</div>
+            <div class="tag"><span>⬡</span> Threat Protection</div>
+        </div>
+    </div>
+    <div class="hero-label">AEGIS DEFENSE SYSTEM / ACTIVE</div>
 </div>
-""", unsafe_allow_html=True)
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const canvas = document.getElementById("scene");
+const container = canvas.parentElement;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 100);
+camera.position.set(0, 0, 9);
+const renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.setClearColor(0x000000, 0);
+scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+const cyanLight = new THREE.PointLight(0x00dfff, 35, 15); cyanLight.position.set(3, 3, 5); scene.add(cyanLight);
+const violetLight = new THREE.PointLight(0x864cff, 35, 15); violetLight.position.set(-3, -2, 4); scene.add(violetLight);
+const shieldGroup = new THREE.Group(); shieldGroup.position.set(2.65, 0.05, 0); scene.add(shieldGroup);
+const shieldShape = new THREE.Shape();
+shieldShape.moveTo(0, 1.9);
+shieldShape.bezierCurveTo(0.65, 1.65, 1.05, 1.65, 1.2, 1.55);
+shieldShape.lineTo(1.1, 0.15);
+shieldShape.bezierCurveTo(1.0, -0.65, 0.45, -1.35, 0, -1.75);
+shieldShape.bezierCurveTo(-0.45, -1.35, -1.0, -0.65, -1.1, 0.15);
+shieldShape.lineTo(-1.2, 1.55);
+shieldShape.bezierCurveTo(-1.05, 1.65, -0.65, 1.65, 0, 1.9);
+const shieldGeometry = new THREE.ExtrudeGeometry(shieldShape, { depth: 0.22, bevelEnabled: true, bevelSegments: 5, steps: 1, bevelSize: 0.08, bevelThickness: 0.08 });
+shieldGeometry.center();
+const shieldMaterial = new THREE.MeshPhysicalMaterial({ color: 0x171b42, metalness: 0.65, roughness: 0.22, transparent: true, opacity: 0.94, emissive: 0x272080, emissiveIntensity: 0.45, clearcoat: 1, clearcoatRoughness: 0.15 });
+const shield = new THREE.Mesh(shieldGeometry, shieldMaterial); shield.scale.set(1.0, 1.0, 1.0); shieldGroup.add(shield);
+const edges = new THREE.EdgesGeometry(shieldGeometry);
+const outline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x64eaff, transparent: true, opacity: 0.85 }));
+outline.scale.copy(shield.scale); shieldGroup.add(outline);
+const emblem = new THREE.Group();
+const emblemShape = new THREE.Shape();
+emblemShape.moveTo(0, 0.48); emblemShape.lineTo(0.39, 0.30); emblemShape.lineTo(0.32, -0.10); emblemShape.lineTo(0, -0.43); emblemShape.lineTo(-0.32, -0.10); emblemShape.lineTo(-0.39, 0.30); emblemShape.closePath();
+const emblemMesh = new THREE.Mesh(new THREE.ShapeGeometry(emblemShape), new THREE.MeshBasicMaterial({ color: 0x63eaff, side: THREE.DoubleSide }));
+emblemMesh.position.z = 0.32; emblem.add(emblemMesh);
+const checkPoints = [ new THREE.Vector3(-0.17, 0.00, 0.36), new THREE.Vector3(-0.035, -0.15, 0.36), new THREE.Vector3(0.20, 0.17, 0.36) ];
+const checkCurve = new THREE.CatmullRomCurve3(checkPoints);
+const check = new THREE.Mesh(new THREE.TubeGeometry(checkCurve, 20, 0.035, 8, false), new THREE.MeshBasicMaterial({ color: 0x10162d }));
+emblem.add(check); shieldGroup.add(emblem);
+function createRing(radius, color, rotationX, rotationY) {
+    const geometry = new THREE.TorusGeometry(radius, 0.009, 8, 150);
+    const material = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.55 });
+    const ring = new THREE.Mesh(geometry, material); ring.rotation.x = rotationX; ring.rotation.y = rotationY;
+    shieldGroup.add(ring); return ring;
+}
+const ring1 = createRing(1.85, 0x00dfff, 1.15, 0.2);
+const ring2 = createRing(2.05, 0x9560ff, 0.8, 1.0);
+const ring3 = createRing(1.65, 0x58caff, 1.7, 0.3);
+const particleCount = 450;
+const particlePositions = new Float32Array(particleCount * 3);
+for (let i = 0; i < particleCount; i++) {
+    particlePositions[i * 3] = (Math.random() - 0.5) * 11;
+    particlePositions[i * 3 + 1] = (Math.random() - 0.5) * 6;
+    particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 4;
+}
+const particleGeometry = new THREE.BufferGeometry();
+particleGeometry.setAttribute("position", new THREE.BufferAttribute(particlePositions, 3));
+const particleMaterial = new THREE.PointsMaterial({ color: 0x7a9cff, size: 0.018, transparent: true, opacity: 0.65 });
+const particles = new THREE.Points(particleGeometry, particleMaterial); scene.add(particles);
+const glow = new THREE.Mesh(new THREE.CircleGeometry(2.3, 64), new THREE.MeshBasicMaterial({ color: 0x5533bb, transparent: true, opacity: 0.10, depthWrite: false }));
+glow.position.set(2.65, 0, -1.5); scene.add(glow);
+let mouseX = 0; let mouseY = 0;
+container.addEventListener("pointermove", (event) => {
+    const rect = container.getBoundingClientRect();
+    mouseX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+    mouseY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+});
+const clock = new THREE.Clock();
+function animate() {
+    requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+    shieldGroup.rotation.y += (mouseX * 0.30 - shieldGroup.rotation.y) * 0.035;
+    shieldGroup.rotation.x += (-mouseY * 0.20 - shieldGroup.rotation.x) * 0.035;
+    shieldGroup.position.y = 0.05 + Math.sin(time * 1.1) * 0.10;
+    ring1.rotation.z += 0.002; ring2.rotation.z -= 0.003; ring3.rotation.z += 0.0015;
+    particles.rotation.y = time * 0.018; particles.rotation.x = Math.sin(time * 0.15) * 0.05;
+    const pulse = 0.35 + Math.sin(time * 2) * 0.15;
+    shieldMaterial.emissiveIntensity = pulse;
+    renderer.render(scene, camera);
+}
+animate();
+const resizeObserver = new ResizeObserver(() => {
+    const width = container.clientWidth; const height = container.clientHeight;
+    camera.aspect = width / height; camera.updateProjectionMatrix();
+    renderer.setSize(width, height);
+});
+resizeObserver.observe(container);
+</script>
+</body>
+</html>
+"""
+
+components.html(hero_html, height=480, scrolling=False)
 
 # ============================================================
-# Tabs
+# 4. MAIN UI (Tabs & Logic)
 # ============================================================
-tab_detect, tab_insights, tab_about = st.tabs(["🔍 Detector", "📊 Insights", "ℹ️ How it works"])
+st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
 
-# ---------------- Detector ----------------
+tab_detect, tab_email, tab_db = st.tabs(["⚡ Threat Scanner", "📧 Live Email", "📊 Cloud Database"])
+
 with tab_detect:
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.subheader("Try an example")
+    col_btn1, col_btn2 = st.columns(2)
+    with col_btn1:
+        if st.button("🎲 Pull Random Threat", use_container_width=True): st.session_state.sms_input = get_random_message("SPAM")
+    with col_btn2:
+        if st.button("💬 Pull Safe Message", use_container_width=True): st.session_state.sms_input = get_random_message("NOT SPAM")
+            
+    sms = st.text_area("MESSAGE TO ANALYZE", key="sms_input", height=120, placeholder="Paste or type a message here...")
+    check = st.button("🚀 Initiate Scan", type="primary", use_container_width=True)
+    
+    if check and sms.strip():
+        skeleton = st.empty()
+        skeleton.markdown('<div style="height:80px; border-radius:20px; background:linear-gradient(90deg, rgba(255,255,255,0.03) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.03) 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; margin-top:1.5rem;"></div><style>@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}</style>', unsafe_allow_html=True)
+        time.sleep(0.5)
+        
+        prediction = model.predict([sms])[0]
+        proba = model.predict_proba([sms])[0]
+        spam_prob = float(proba[classes.index("SPAM")])
+        ham_prob = float(proba[classes.index("NOT SPAM")])
+        st.session_state.history.insert(0, {"text": sms.strip(), "label": prediction})
+        
+        skeleton.empty()
 
-    e1, e2, e3 = st.columns(3)
-    with e1:
-        if st.button("✉️ Spam example", use_container_width=True):
-            st.session_state.sms_input = "Congratulations! You have won a free cash prize. Claim now by clicking this link."
-    with e2:
-        if st.button("💬 Normal example", use_container_width=True):
-            st.session_state.sms_input = "Hi, I will meet you after class today."
-    with e3:
-        if st.button("📞 Appointment", use_container_width=True):
-            st.session_state.sms_input = "Your appointment is tomorrow at ten in the morning."
-
-    st.write("")
-    sms = st.text_area(
-        "Message to check",
-        key="sms_input",
-        height=140,
-        placeholder="Type or paste an SMS message here...",
-    )
-    check = st.button("🔍 Check message", type="primary", use_container_width=True)
-    st.markdown('</div>', unsafe_allow_html=True)
-
-    if check:
-        if not sms.strip():
-            st.warning("Type a message first, then click Check message.")
+        if prediction == "SPAM":
+            st.markdown(f'<div class="result-card spam"><div style="font-size:3rem;">🚨</div><div><p style="font-size:1.8rem;font-weight:900;color:#F43F5E;margin:0;">Threat Detected</p><p style="margin:0;color:#CBD5E1;">This message exhibits high-risk spam characteristics.</p></div></div>', unsafe_allow_html=True)
         else:
-            prediction = model.predict([sms])[0]
-            proba = model.predict_proba([sms])[0]
-            spam_prob = float(proba[classes.index("SPAM")])
-            ham_prob = float(proba[classes.index("NOT SPAM")])
+            st.markdown(f'<div class="result-card ham"><div style="font-size:3rem;">🛡️</div><div><p style="font-size:1.8rem;font-weight:900;color:#00DFFF;margin:0;">Secure (Not Spam)</p><p style="margin:0;color:#CBD5E1;">No malicious patterns detected in this message.</p></div></div>', unsafe_allow_html=True)
 
-            st.session_state.history.insert(0, {
-                "text": sms.strip(),
-                "label": prediction,
-                "spam_prob": spam_prob,
-            })
-            st.session_state.history = st.session_state.history[:8]
-
-            if prediction == "SPAM":
-                st.markdown("""
-                <div class="result-card spam">
-                    <div class="icon">🚩</div>
-                    <div>
-                        <p class="title">SPAM detected</p>
-                        <p class="subtitle">Treat unexpected offers and links with caution.</p>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-            else:
-                st.markdown("""
-                <div class="result-card ham">
-                    <div class="icon">✅</div>
-                    <div>
-                        <p class="title">NOT SPAM</p>
-                        <p class="subtitle">The model did not identify this message as spam.</p>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-            st.markdown(f"""
-            <div class="panel" style="margin-top:1rem;">
-                <p style="margin:0 0 0.6rem 0;font-weight:700;color:#1e293b;">Confidence</p>
-                <div class="conf-row">
-                    <span class="conf-label">Spam</span>
-                    <div class="conf-track"><div class="conf-fill spam" style="width:{spam_prob*100:.1f}%"></div></div>
-                    <span class="conf-value">{spam_prob*100:.1f}%</span>
-                </div>
-                <div class="conf-row">
-                    <span class="conf-label">Not spam</span>
-                    <div class="conf-track"><div class="conf-fill ham" style="width:{ham_prob*100:.1f}%"></div></div>
-                    <span class="conf-value">{ham_prob*100:.1f}%</span>
-                </div>
+        st.markdown(f"""
+        <div style="margin-top:1.5rem; padding:1.5rem; background:rgba(0,0,0,0.2); border-radius:20px; border:1px solid rgba(255,255,255,0.05);">
+            <div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem;">
+                <span>Spam Probability</span><span style="color:#F43F5E;">{spam_prob*100:.1f}%</span>
             </div>
-            """, unsafe_allow_html=True)
-
-            top = get_top_contributing_words(sms)
-            if top:
-                spam_words = [w for w, s in top if s > 0]
-                ham_words  = [w for w, s in top if s < 0]
-                chips = "".join(f'<span class="chip spam">{w}</span>' for w in spam_words)
-                chips += "".join(f'<span class="chip ham">{w}</span>' for w in ham_words)
-                if chips:
-                    st.markdown(f"""
-                    <div class="panel" style="margin-top:1rem;">
-                        <p style="margin:0 0 0.6rem 0;font-weight:700;color:#1e293b;">Word signals</p>
-                        <div>{chips}</div>
-                        <p style="margin:0.7rem 0 0 0;font-size:0.85rem;color:#64748b;">
-                            <span class="chip spam">spam</span> words pushed toward spam ·
-                            <span class="chip ham">normal</span> words pushed away from spam
-                        </p>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-# ---------------- Insights ----------------
-with tab_insights:
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.subheader("Recent checks")
-
-    if not st.session_state.history:
-        st.info("No messages checked yet. Try one in the Detector tab.")
-    else:
-        for h in st.session_state.history:
-            badge_cls = "spam" if h["label"] == "SPAM" else "ham"
-            badge_txt = "SPAM" if h["label"] == "SPAM" else "NOT SPAM"
-            st.markdown(f"""
-            <div class="hist-item">
-                <span class="txt">{h['text']}</span>
-                <span class="badge {badge_cls}">{badge_txt}</span>
+            <div class="bar-track"><div class="bar-fill spam" style="width:{spam_prob*100:.1f}%; height:100%;"></div></div>
+            
+            <div style="display:flex; justify-content:space-between; font-size:0.9rem; font-weight:600; margin-bottom:0.5rem; margin-top:1rem;">
+                <span>Safe Probability</span><span style="color:#00DFFF;">{ham_prob*100:.1f}%</span>
             </div>
-            """, unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
+            <div class="bar-track"><div class="bar-fill ham" style="width:{ham_prob*100:.1f}%; height:100%;"></div></div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.subheader("Model info")
-    st.write(f"**Classes:** {', '.join(classes)}")
-    st.write(f"**Vocabulary size:** {len(feature_names)} tokens")
-    st.write(f"**Training messages:** {len(messages)} ({labels.count('SPAM')} spam, {labels.count('NOT SPAM')} not spam)")
-    st.markdown('</div>', unsafe_allow_html=True)
+with tab_email:
+    st.markdown("<p style='color:rgba(255,255,255,0.6);'>Connect your Gmail or Outlook inbox to classify live emails securely.</p>", unsafe_allow_html=True)
+    col1, col2 = st.columns(2)
+    with col1:
+        email_provider = st.selectbox("Provider", ["Gmail", "Outlook"])
+        email_user = st.text_input("Email Address")
+    with col2:
+        email_pass = st.text_input("App Password", type="password")
+        num_emails = st.number_input("Emails to fetch", 1, 10, 5)
 
-# ---------------- About ----------------
-with tab_about:
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.subheader("How the model works")
-    st.markdown("""
-1. **Input** — your message is converted into numeric features using **TF-IDF**.
-2. **Patterns** — a **Multinomial Naive Bayes** classifier scores the message as *SPAM* or *NOT SPAM*.
-3. **Training** — the model learned word patterns from a small labeled SMS dataset.
-4. **Confidence** — percentages come directly from the model, not from a fixed rule.
-""")
-    st.markdown('</div>', unsafe_allow_html=True)
+    if st.button("🔄 Fetch & Analyze", type="primary", use_container_width=True):
+        if not email_user or not email_pass:
+            st.warning("Please enter credentials.")
+        else:
+            with st.spinner("Connecting to mail server..."):
+                try:
+                    if email_provider == "Gmail": mail = imaplib.IMAP4_SSL("imap.gmail.com")
+                    else: mail = imaplib.IMAP4_SSL("outlook.office365.com")
+                    
+                    mail.login(email_user, email_pass)
+                    mail.select("inbox")
+                    status, messages = mail.search(None, "ALL")
+                    mail_ids = messages[0].split()
+                    latest_email_ids = mail_ids[-num_emails:]
 
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.subheader("Limitations")
-    st.markdown("""
-- The dataset is very small (16 messages), so predictions can be wrong.
-- The model only recognizes word patterns it has seen during training.
-- This is a **classroom prototype**, not a production spam filter.
-""")
-    st.markdown('</div>', unsafe_allow_html=True)
+                    if latest_email_ids:
+                        st.success(f"Successfully analyzed {len(latest_email_ids)} emails.")
+                        for e_id in reversed(latest_email_ids):
+                            res, msg = mail.fetch(e_id, "(RFC822)")
+                            for response_part in msg:
+                                if isinstance(response_part, tuple):
+                                    msg_obj = email.message_from_bytes(response_part[1])
+                                    subject, encoding = decode_header(msg_obj["Subject"])[0]
+                                    if isinstance(subject, bytes): subject = subject.decode(encoding if encoding else "utf-8")
+                                    
+                                    body = ""
+                                    if msg_obj.is_multipart():
+                                        for part in msg_obj.walk():
+                                            if part.get_content_type() == "text/plain":
+                                                body = part.get_payload(decode=True).decode()
+                                                break
+                                    else:
+                                        body = msg_obj.get_payload(decode=True).decode()
+                                    
+                                    snippet = (body if body else subject)[:300].replace("\n", " ").strip()
+                                    prediction = model.predict([snippet])[0]
+                                    
+                                    if prediction == "SPAM":
+                                        st.markdown(f'<div class="result-card spam" style="padding:1rem;"><div style="font-size:1.5rem;">🚨</div><div><p style="margin:0; font-weight:700; color:#F43F5E;">SPAM: {subject}</p><p style="margin:0; font-size:0.85rem; color:#94A3B8;">{snippet}...</p></div></div>', unsafe_allow_html=True)
+                                    else:
+                                        st.markdown(f'<div class="result-card ham" style="padding:1rem;"><div style="font-size:1.5rem;">🛡️</div><div><p style="margin:0; font-weight:700; color:#00DFFF;">SAFE: {subject}</p><p style="margin:0; font-size:0.85rem; color:#94A3B8;">{snippet}...</p></div></div>', unsafe_allow_html=True)
+                    mail.logout()
+                except Exception as e:
+                    st.error(f"Error: {e}")
 
-st.write("")
-st.caption("Classroom demonstration · Predictions can be wrong.")
+with tab_db:
+    col1, col2 = st.columns([1.5, 1])
+    with col1:
+        st.markdown("<h3 style='color:#fff;'>Continuous Learning</h3>", unsafe_allow_html=True)
+        new_msg = st.text_area("Inject New Training Data:", placeholder="Type a new message pattern here...")
+        new_label = st.selectbox("Classification:", ["SPAM", "NOT SPAM"])
+        if st.button("💾 Save & Retrain AI", type="primary"):
+            if new_msg.strip():
+                with engine.connect() as conn:
+                    conn.execute(text("INSERT INTO messages (label, message) VALUES (:l, :m)"), {"l": new_label, "m": new_msg.strip()})
+                    conn.commit()
+                st.cache_resource.clear()
+                st.success(f"Stored as {new_label}. AI Retrained!")
+                time.sleep(1)
+                st.rerun()
+    with col2:
+        st.markdown("<h3 style='color:#fff;'>Cloud Stats</h3>", unsafe_allow_html=True)
+        with engine.connect() as conn:
+            s_count = conn.execute(text("SELECT COUNT(*) FROM messages WHERE label='SPAM'")).scalar()
+            h_count = conn.execute(text("SELECT COUNT(*) FROM messages WHERE label='NOT SPAM'")).scalar()
+        
+        st.markdown(f"""
+            <div style="background:rgba(0,0,0,0.2); border-radius:16px; padding:1.5rem; border:1px solid rgba(255,255,255,0.05);">
+                <p style="display:flex; justify-content:space-between; margin-bottom:0.8rem;"><span>Total Records</span> <b style="color:#FFF;">{total_db_messages:,}</b></p>
+                <p style="display:flex; justify-content:space-between; margin-bottom:0.8rem;"><span>Spam Records</span> <b style="color:#F43F5E;">{s_count:,}</b></p>
+                <p style="display:flex; justify-content:space-between;"><span>Safe Records</span> <b style="color:#00DFFF;">{h_count:,}</b></p>
+            </div>
+        """, unsafe_allow_html=True)
+
+st.markdown('</div>', unsafe_allow_html=True)
