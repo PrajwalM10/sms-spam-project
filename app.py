@@ -223,7 +223,6 @@ div.stButton > button[kind="primary"]:hover {
 # ============================================================
 # 3. 3D HERO SECTION & PARTICLE CANVAS (HTML/JS INJECTION)
 # ============================================================
-# We use an iframe component to render the true 3D shield and particle constellation
 hero_html = """
 <!DOCTYPE html>
 <html>
@@ -270,7 +269,6 @@ hero_html = """
         <div class="shield-container">
             <div class="shield">
                 <svg viewBox="0 0 100 120">
-                    <!-- True 3D CSS representation via SVG layers -->
                     <path class="shield-edge" d="M 50 0 L 100 20 L 100 70 Q 100 100 50 120 Q 0 100 0 70 L 0 20 Z" transform="translate(5, 5)"/>
                     <path class="shield-front" d="M 50 0 L 100 20 L 100 70 Q 100 100 50 120 Q 0 100 0 70 L 0 20 Z"/>
                     <path d="M 50 30 L 80 45 L 80 70 Q 80 90 50 100 Q 20 90 20 70 L 20 45 Z" fill="#0a0a1a" stroke="#7C3AED" stroke-width="1.5"/>
@@ -281,7 +279,6 @@ hero_html = """
     </div>
 
 <script>
-    // Particle Constellation Effect
     const canvas = document.createElement('canvas');
     const container = document.getElementById('canvas-container');
     canvas.width = container.clientWidth;
@@ -320,7 +317,6 @@ hero_html = """
             ctx.fill();
         });
 
-        // Connect lines
         for (let i = 0; i < particles.length; i++) {
             for (let j = i + 1; j < particles.length; j++) {
                 const dx = particles[i].x - particles[j].x;
@@ -388,14 +384,13 @@ with tab_detect:
     check = st.button("🚀 Initiate Scan", type="primary", use_container_width=True)
     
     if check and sms.strip():
-        # Skeleton Shimmer Effect
         skeleton = st.empty()
         skeleton.markdown("""
             <div style="height:100px; background:linear-gradient(90deg, rgba(255,255,255,0.05) 25%, rgba(255,255,255,0.1) 50%, rgba(255,255,255,0.05) 75%); background-size:200% 100%; animation: shimmer 1.5s infinite; border-radius:16px; margin-top:1.5rem;"></div>
             <style>@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}</style>
         """, unsafe_allow_html=True)
         
-        time.sleep(0.6) # Simulate processing
+        time.sleep(0.6)
         
         prediction = model.predict([sms])[0]
         proba = model.predict_proba([sms])[0]
@@ -407,14 +402,12 @@ with tab_detect:
 
         if prediction == "SPAM":
             st.markdown(f'<div class="result-card spam"><div style="font-size:3rem;">🚨</div><div><p style="font-size:1.8rem;font-weight:800;color:#FF4D4D;margin:0;">Threat Detected</p><p style="margin:0;color:#CBD5E1;">This message exhibits high-risk spam characteristics.</p></div></div>', unsafe_allow_html=True)
-            # Vignette effect
             st.markdown('<div style="position:fixed;top:0;left:0;width:100vw;height:100vh;box-shadow:inset 0 0 150px rgba(244,63,94,0.4);pointer-events:none;animation:fadeInOut 1.5s ease-out forwards;z-index:9999;"></div><style>@keyframes fadeInOut{0%{opacity:1}100%{opacity:0}}</style>', unsafe_allow_html=True)
         else:
             st.markdown(f'<div class="result-card ham"><div style="font-size:3rem;">🛡️</div><div><p style="font-size:1.8rem;font-weight:800;color:#34D399;margin:0;">Secure (Not Spam)</p><p style="margin:0;color:#CBD5E1;">No malicious patterns detected in this message.</p></div></div>', unsafe_allow_html=True)
-            # Confetti effect
             st.markdown('<div style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:9999;" id="confetti-container"></div><script>for(let i=0;i<50;i++){let el=document.createElement("div");el.style.position="absolute";el.style.left="50%";el.style.top="80%";el.style.width="10px";el.style.height="10px";el.style.background=`hsl(${Math.random()*360},100%,50%)`;el.style.animation=`pop ${1+Math.random()}s ease-out forwards`;el.style.transform=`rotate(${Math.random()*360}deg)`;el.style.borderRadius="50%";document.getElementById("confetti-container").appendChild(el);}</script><style>@keyframes pop{0%{transform:translateY(0) scale(1);opacity:1}100%{transform:translateY(-200px) translateX(${Math.random()*200-100}px) scale(0);opacity:0}}</style>', unsafe_allow_html=True)
 
-        # Spring Confidence Bars
+        # Spring Confidence Bars (FIXED SYNTAX)
         st.markdown(f"""
         <div class="content-card" style="margin-top:1.5rem;">
             <h3 style="color:#fff;">AI Confidence Matrix</h3>
@@ -435,10 +428,10 @@ with tab_detect:
                 </div>
             </div>
         </div>
-        <style>@keyframes springFill { 0% { transform: scaleX(0); transform-origin: left; } 100% { transform: scaleX(1); transform-origin: left; } }</style>
+        <style>@keyframes springFill {{ 0% {{ transform: scaleX(0); transform-origin: left; }} 100% {{ transform: scaleX(1); transform-origin: left; }} }}</style>
         """, unsafe_allow_html=True)
 
-        # Word Chips (Staggered pop-in)
+        # Word Chips
         vec = vectorizer.transform([sms])
         spam_i, ham_i = classes.index("SPAM"), classes.index("NOT SPAM")
         log_diff = classifier.feature_log_prob_[spam_i] - classifier.feature_log_prob_[ham_i]
